@@ -10,7 +10,7 @@
 // a simple vista, sin herramientas técnicas, si un celular ya actualizó o
 // sigue con una versión vieja en caché). Bumpear junto con CACHE_NAME en
 // service-worker.js cada vez que se sube un cambio.
-const APP_VERSION = 'v51';
+const APP_VERSION = 'v52';
 
 const STORAGE_KEY = 'inv_current_count';
 const HISTORY_KEY = 'inv_history';
@@ -788,6 +788,8 @@ function renderLocation() {
     <div class="home">
       ${resumeHtml}
       ${backupHtml}
+      <button type="button" id="importAvanceBtn" style="font-size:12.5px;font-weight:700;text-decoration:underline;margin:2px 0 10px;">📥 Importar avance (Excel)</button>
+      <input type="file" id="importAvanceInput" accept=".xlsx" hidden>
       <div class="loc-list loc-grid">
         ${allowedLocations().map(loc => `
           <button class="loc-item ${loc.photo ? '' : 'no-photo'}" data-loc="${escapeHtml(loc.name)}">
@@ -851,6 +853,13 @@ function renderLocation() {
       render();
     };
   });
+
+  const impBtn = document.getElementById('importAvanceBtn');
+  const impInput = document.getElementById('importAvanceInput');
+  if (impBtn && impInput) {
+    impBtn.onclick = () => impInput.click();
+    impInput.onchange = () => { const f = impInput.files && impInput.files[0]; impInput.value = ''; if (f) importAvanceFile(f); };
+  }
 
   const discardBtn = document.getElementById('discardCurrentBtn');
   if (discardBtn) {
@@ -1303,6 +1312,12 @@ function renderCount() {
       stockCounts: state.stockCounts, wasteCounts: state.wasteCounts, wasteNotes: state.wasteNotes,
       envios: state.envios, generalNote: state.generalNote,
       finishedAt: new Date().toISOString(), generatedBy: state.currentUser,
+      backup: {
+        location: state.location, mode: state.mode, stage: state.stage, startedAt: state.startedAt,
+        stockCounts: state.stockCounts, wasteCounts: state.wasteCounts, wasteNotes: state.wasteNotes,
+        heladoDetails: state.heladoDetails, boxDetails: state.boxDetails, generalNote: state.generalNote,
+        envios: state.envios, envioDest: state.envioDest,
+      },
     };
     const stockItems = PRODUCTS.filter(p => Number(data.stockCounts[p.code] || 0) > 0).map(p => ({ ...p, qty: data.stockCounts[p.code] }));
     const wasteItems = PRODUCTS.filter(p => Number(data.wasteCounts[p.code] || 0) > 0).map(p => ({ ...p, qty: data.wasteCounts[p.code], note: (data.wasteNotes || {})[p.code] || '' }));
@@ -2071,6 +2086,43 @@ function renderSummary() {
   document.getElementById('shareBtn').onclick = () => shareCount(data, stockItems, wasteItems, isHistory, envioItems);
 }
 
+/* ---- Avance con respaldo completo ----
+   El Excel "AVANCE" lleva una hoja oculta con todo el estado del conteo (vaschetas, cajas,
+   notas, envíos...), así se puede restaurar exacto con "Importar avance". */
+const BACKUP_SHEET = '_respaldo';
+const BACKUP_MARK = 'LCSTOCK-RESPALDO-v1';
+function addBackupSheet(wb, backup) {
+  const ws = wb.addWorksheet(BACKUP_SHEET);
+  ws.state = 'hidden';
+  ws.getCell('A1').value = BACKUP_MARK;
+  const json = JSON.stringify(backup);
+  const CH = 30000;
+  for (let i = 0, r = 2; i < json.length; i += CH, r++) ws.getCell('A' + r).value = json.slice(i, i + CH);
+}
+async function importAvanceFile(file) {
+  try {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await file.arrayBuffer());
+    const ws = wb.getWorksheet(BACKUP_SHEET);
+    if (!ws || ws.getCell('A1').value !== BACKUP_MARK) { toast('Ese Excel no es un "AVANCE" generado por la app.'); return; }
+    let json = '';
+    for (let r = 2; ws.getCell('A' + r).value; r++) json += String(ws.getCell('A' + r).value);
+    const data = JSON.parse(json);
+    if (!data || !data.location || !data.stockCounts) { toast('El archivo está dañado.'); return; }
+    const cur = loadCurrent();
+    const nCur = countInProgress(cur);
+    const nNew = countInProgress(data);
+    if (!confirm(`Se va a restaurar el conteo de ${data.location} (${data.mode === 'semanal' ? 'Semanal' : 'Mensual'}) con ${nNew} productos cargados.` + (nCur > 0 ? `\n\nEl conteo en curso actual (${nCur} productos) queda como copia de seguridad.` : ''))) return;
+    if (nCur > 0) pushBackup(cur);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    toast('Avance restaurado');
+    state.screen = 'location';
+    render();
+  } catch (e) {
+    toast('No se pudo leer el archivo.');
+  }
+}
+
 async function shareCount(data, stockItems, wasteItems, isHistory, envioItems) {
   envioItems = envioItems || [];
   const loc = sanitizeForFilename(data.location);
@@ -2098,6 +2150,7 @@ async function shareCount(data, stockItems, wasteItems, isHistory, envioItems) {
       fmtDate,
       envioGroupLabel: (g) => ENVIO_GROUPS[g].label,
     });
+    if (data.draft && data.backup) addBackupSheet(wb, data.backup);
     const wbout = await wb.xlsx.writeBuffer();
     const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const file = new File([blob], filename, { type: blob.type });
