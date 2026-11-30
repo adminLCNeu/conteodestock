@@ -10,7 +10,7 @@
 // a simple vista, sin herramientas técnicas, si un celular ya actualizó o
 // sigue con una versión vieja en caché). Bumpear junto con CACHE_NAME en
 // service-worker.js cada vez que se sube un cambio.
-const APP_VERSION = 'v49';
+const APP_VERSION = 'v50';
 
 const STORAGE_KEY = 'inv_current_count';
 const HISTORY_KEY = 'inv_history';
@@ -63,6 +63,24 @@ function saveCurrent() {
     envios: state.envios,
     envioDest: state.envioDest,
   }));
+}
+
+/* Copias de seguridad de conteos en curso reemplazados o descartados (las últimas 5). */
+function loadBackups() {
+  try {
+    const v = JSON.parse(localStorage.getItem(BACKUP_KEY) || '[]');
+    if (Array.isArray(v)) return v;
+    return v && v.data ? [v] : []; // formato viejo (una sola copia)
+  } catch (e) { return []; }
+}
+function pushBackup(cur) {
+  if (!cur) return;
+  const list = loadBackups();
+  list.unshift({ savedAt: new Date().toISOString(), data: cur });
+  try { localStorage.setItem(BACKUP_KEY, JSON.stringify(list.slice(0, 5))); } catch (e) {}
+}
+function countInProgress(cur) {
+  return cur ? countPositive(cur.stockCounts) + countPositive(cur.wasteCounts) + totalEnvioItems(cur.envios) : 0;
 }
 
 function loadCurrent() {
@@ -716,21 +734,18 @@ function renderLocation() {
       </div>`;
   }
 
-  let backupHtml = '';
-  try {
-    const bk = JSON.parse(localStorage.getItem(BACKUP_KEY) || 'null');
-    if (bk && bk.data) {
-      const n = countPositive(bk.data.stockCounts) + countPositive(bk.data.wasteCounts) + totalEnvioItems(bk.data.envios);
-      if (n > 0) backupHtml = `
-      <div class="resume-card" id="restoreCard">
+  const backupHtml = loadBackups().map((bk, i) => {
+    const n = countInProgress(bk.data);
+    if (n <= 0) return '';
+    return `
+      <div class="resume-card" data-restore="${i}">
         <div class="info">
           <b>Recuperar conteo · ${escapeHtml(bk.data.location)}</b>
           <span>Se reemplazó o descartó el ${fmtDate(bk.savedAt)} · ${n} productos cargados</span>
         </div>
         <span class="go" style="display:flex;align-items:center;gap:4px;">Recuperar ${ICONS.chevronRight}</span>
       </div>`;
-    }
-  } catch (e) {}
+  }).join('');
 
   let historyHtml = '';
   if (history.length) {
@@ -818,21 +833,24 @@ function renderLocation() {
     };
   }
 
-  const restoreCard = document.getElementById('restoreCard');
-  if (restoreCard) {
-    restoreCard.onclick = () => {
+  document.querySelectorAll('[data-restore]').forEach(card => {
+    card.onclick = () => {
       try {
-        const bk = JSON.parse(localStorage.getItem(BACKUP_KEY));
+        const list = loadBackups();
+        const idx = Number(card.getAttribute('data-restore'));
+        const bk = list[idx];
         const cur = loadCurrent();
-        const nCur = cur ? countPositive(cur.stockCounts) + countPositive(cur.wasteCounts) + totalEnvioItems(cur.envios) : 0;
-        if (nCur > 0 && !confirm(`El conteo en curso actual (${nCur} productos) se va a reemplazar por el recuperado. ¿Seguir?`)) return;
+        const nCur = countInProgress(cur);
+        if (nCur > 0 && !confirm(`El conteo en curso actual (${nCur} productos) se va a reemplazar por el recuperado. ¿Seguir? (El actual queda como copia.)`)) return;
+        if (nCur > 0) pushBackup(cur);
+        const rest = loadBackups().filter(x => x.savedAt !== bk.savedAt);
         localStorage.setItem(STORAGE_KEY, JSON.stringify(bk.data));
-        localStorage.removeItem(BACKUP_KEY);
+        localStorage.setItem(BACKUP_KEY, JSON.stringify(rest));
         toast('Conteo recuperado');
       } catch (e) { toast('No se pudo recuperar'); }
       render();
     };
-  }
+  });
 
   const discardBtn = document.getElementById('discardCurrentBtn');
   if (discardBtn) {
@@ -840,7 +858,7 @@ function renderLocation() {
       e.stopPropagation();
       if (confirm('¿Descartar este conteo sin finalizar? Se va a borrar todo lo que se cargó.')) {
         const cur = loadCurrent();
-        if (cur) localStorage.setItem(BACKUP_KEY, JSON.stringify({ savedAt: new Date().toISOString(), data: cur }));
+        if (cur) pushBackup(cur);
         clearCurrent();
         toast('Conteo descartado');
         render();
@@ -874,6 +892,12 @@ function renderLocation() {
 
   document.querySelectorAll('[data-loc]').forEach(btn => {
     btn.onclick = () => {
+      // Si ya hay un conteo en curso de esta sucursal, tocar la foto lo continúa (no empieza uno nuevo).
+      const cur = loadCurrent();
+      if (cur && cur.location === btn.getAttribute('data-loc') && countInProgress(cur) > 0) {
+        const rc = document.getElementById('resumeCard');
+        if (rc) { toast('Continuando el conteo en curso'); rc.click(); return; }
+      }
       state.location = btn.getAttribute('data-loc');
       state.screen = 'mode';
       render();
@@ -936,11 +960,11 @@ function renderMode() {
   const startMode = (mode) => {
     // Si hay un conteo en curso con datos, empezar uno nuevo lo pisa: avisamos y dejamos copia.
     const cur = loadCurrent();
-    const nCur = cur ? countPositive(cur.stockCounts) + countPositive(cur.wasteCounts) + totalEnvioItems(cur.envios) : 0;
+    const nCur = countInProgress(cur);
     if (nCur > 0) {
       const ok = confirm(`¡Ojo! Hay un conteo en curso de ${cur.location} (${cur.mode === 'semanal' ? 'Semanal' : 'Mensual'}) con ${nCur} productos cargados.\n\nSi empezás uno nuevo, se reemplaza. (Queda una copia para recuperarlo desde la pantalla principal.)\n\nAceptar = empezar uno nuevo\nCancelar = volver y usar "Continuar"`);
       if (!ok) { state.screen = 'location'; render(); return; }
-      localStorage.setItem(BACKUP_KEY, JSON.stringify({ savedAt: new Date().toISOString(), data: cur }));
+      pushBackup(cur);
     }
     state.mode = mode;
     state.stage = 'stock';
@@ -2503,3 +2527,6 @@ if ('serviceWorker' in navigator) {
     }).catch(() => {});
   });
 }
+
+// Pide al navegador que no borre los datos de la app (conteo en curso) si falta espacio.
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
