@@ -10,7 +10,7 @@
 // a simple vista, sin herramientas técnicas, si un celular ya actualizó o
 // sigue con una versión vieja en caché). Bumpear junto con CACHE_NAME en
 // service-worker.js cada vez que se sube un cambio.
-const APP_VERSION = 'v50';
+const APP_VERSION = 'v51';
 
 const STORAGE_KEY = 'inv_current_count';
 const HISTORY_KEY = 'inv_history';
@@ -1233,7 +1233,7 @@ function renderCount() {
     <div class="c-head c-head-count">
       <div class="c-head-row">
         <button class="icon-btn" id="backBtn" aria-label="Volver">${ICONS.chevronLeft}</button>
-        <span class="badge">${counted}/${productsForMode().length}</span>
+        <span style="display:flex;align-items:center;gap:8px;"><button class="icon-btn" id="draftShareBtn" title="Enviar avance (copia de seguridad del conteo)" style="width:auto;padding:0 10px;font-size:12px;font-weight:700;">💾 Enviar avance</button><span class="badge">${counted}/${productsForMode().length}</span></span>
       </div>
       <h2 class="c-title">${escapeHtml(state.location)}${isEnvio ? ` → ${escapeHtml(state.envioDest)}` : ''}</h2>
       <p class="c-sub">${state.mode === 'semanal' ? 'Semanal' : 'Mensual'} · ${stageLabel} · se guarda solo</p>
@@ -1297,6 +1297,18 @@ function renderCount() {
   attachCountRowHandlers();
 
   document.getElementById('undoBtn').onclick = () => undoLastChange();
+  document.getElementById('draftShareBtn').onclick = () => {
+    const data = {
+      location: state.location, mode: state.mode, draft: true,
+      stockCounts: state.stockCounts, wasteCounts: state.wasteCounts, wasteNotes: state.wasteNotes,
+      envios: state.envios, generalNote: state.generalNote,
+      finishedAt: new Date().toISOString(), generatedBy: state.currentUser,
+    };
+    const stockItems = PRODUCTS.filter(p => Number(data.stockCounts[p.code] || 0) > 0).map(p => ({ ...p, qty: data.stockCounts[p.code] }));
+    const wasteItems = PRODUCTS.filter(p => Number(data.wasteCounts[p.code] || 0) > 0).map(p => ({ ...p, qty: data.wasteCounts[p.code], note: (data.wasteNotes || {})[p.code] || '' }));
+    if (!stockItems.length && !wasteItems.length) { toast('Todavía no cargaste nada para enviar.'); return; }
+    shareCount(data, stockItems, wasteItems, true, buildEnvioItems(data.envios));
+  };
 
   document.getElementById('finishBtn').onclick = () => {
     if (isEnvio) {
@@ -2064,7 +2076,7 @@ async function shareCount(data, stockItems, wasteItems, isHistory, envioItems) {
   const loc = sanitizeForFilename(data.location);
   const dateStr = fmtDateShort(data.finishedAt);
   const modeLabel = data.mode === 'semanal' ? 'Semanal' : 'Mensual';
-  const filename = `Stock ${modeLabel} - ${loc} - ${dateStr}.xlsx`;
+  const filename = `${data.draft ? 'AVANCE - ' : ''}Stock ${modeLabel} - ${loc} - ${dateStr}.xlsx`;
 
   let shared = false;
 
