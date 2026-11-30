@@ -10,7 +10,7 @@
 // a simple vista, sin herramientas técnicas, si un celular ya actualizó o
 // sigue con una versión vieja en caché). Bumpear junto con CACHE_NAME en
 // service-worker.js cada vez que se sube un cambio.
-const APP_VERSION = 'v44';
+const APP_VERSION = 'v45';
 
 const STORAGE_KEY = 'inv_current_count';
 const HISTORY_KEY = 'inv_history';
@@ -1032,7 +1032,7 @@ function buildProductListHtml(filtered) {
             <div class="product-info">
               <div class="code">#${p.code} · Kg</div>
               <div class="name">${escapeHtml(p.name)}</div>
-              ${prevHintHtml(p.code, 'kg')}
+              ${prevQty(p.code) !== null ? `<button type="button" class="prev-hint prev-copy" data-prevcopy="${p.code}" data-prevval="${prevQty(p.code)}">Antes: ${formatQty(prevQty(p.code))} kg · tocá para copiar</button>` : ''}
             </div>
           </div>
           <div class="helado-controls" data-helado-wrap="${p.code}">
@@ -1288,6 +1288,9 @@ function attachCountRowHandlers() {
       saveCurrent();
     };
   });
+  document.querySelectorAll('[data-prevcopy]').forEach(btn => {
+    btn.onclick = () => copyPrevHelado(btn.getAttribute('data-prevcopy'), Number(btn.getAttribute('data-prevval')));
+  });
   document.querySelectorAll('[data-vasq]').forEach(input => {
     input.onchange = (e) => updateHeladoRow(input.getAttribute('data-vasq'), 'vasquetas', e.target.value);
     input.onfocus = (e) => e.target.select();
@@ -1453,6 +1456,22 @@ function confirmGramsToKg(value, campoLabel) {
     `Cancelar = mantener ${formatQty(value)} kg tal cual lo escribiste.`
   );
   return ok ? corregido : value;
+}
+
+// Copia los kg del conteo anterior ("Antes") a "Kg manual" de ese sabor.
+function copyPrevHelado(code, kg) {
+  if (!(kg > 0)) return;
+  const details = activeHeladoDetails();
+  const cur = details[code];
+  const hay = (activeCounts()[code] || 0) > 0;
+  if (hay && !confirm(`Este sabor ya tiene ${formatQty(activeCounts()[code])} kg cargados. ¿Reemplazarlos por ${formatQty(kg)} kg del conteo anterior?`)) return;
+  const wrap = document.querySelector(`[data-helado-wrap="${code}"]`);
+  const vasq = wrap && wrap.querySelector(`[data-vasq="${code}"]`);
+  if (vasq) vasq.value = '';
+  if (cur) cur.vasquetas = 0;
+  updateHeladoRow(code, 'vasquetas', '0');
+  const mk = wrap && wrap.querySelector(`[data-manualkg="${code}"]`);
+  updateHeladoRow(code, 'manualKg', String(kg).replace('.', ','), mk);
 }
 
 function updateHeladoRow(code, field, rawValue, inputEl) {
