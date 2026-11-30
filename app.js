@@ -10,7 +10,7 @@
 // a simple vista, sin herramientas técnicas, si un celular ya actualizó o
 // sigue con una versión vieja en caché). Bumpear junto con CACHE_NAME en
 // service-worker.js cada vez que se sube un cambio.
-const APP_VERSION = 'v45';
+const APP_VERSION = 'v46';
 
 const STORAGE_KEY = 'inv_current_count';
 const HISTORY_KEY = 'inv_history';
@@ -108,7 +108,9 @@ function loadPrevStockAll() {
 
 function getPrevStock(location, mode) {
   const all = loadPrevStockAll();
-  return (all[location] && all[location][mode]) || null;
+  const own = (all[location] && all[location][mode]) || null;
+  if (own) return own;
+  return (typeof PREV_STOCK_SEED !== 'undefined' && PREV_STOCK_SEED[location] && PREV_STOCK_SEED[location][mode]) || null;
 }
 
 function savePrevStock(location, mode, stockCounts, savedAt, generatedBy) {

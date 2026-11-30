@@ -1,4 +1,4 @@
-const CACHE_NAME = 'inventario-cache-v60';
+const CACHE_NAME = 'inventario-cache-v61';
 const FILES_TO_CACHE = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const FILES_TO_CACHE = [
   './app.js',
   './config.js',
   './products.js',
+  './prevstock-seed.js',
   './manifest.json',
   './xlsx.full.min.js',
   './exceljs.min.js',
