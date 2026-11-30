@@ -10,7 +10,7 @@
 // a simple vista, sin herramientas técnicas, si un celular ya actualizó o
 // sigue con una versión vieja en caché). Bumpear junto con CACHE_NAME en
 // service-worker.js cada vez que se sube un cambio.
-const APP_VERSION = 'v46';
+const APP_VERSION = 'v47';
 
 const STORAGE_KEY = 'inv_current_count';
 const HISTORY_KEY = 'inv_history';
@@ -117,7 +117,14 @@ function savePrevStock(location, mode, stockCounts, savedAt, generatedBy) {
   if (!location || !mode) return;
   const all = loadPrevStockAll();
   if (!all[location]) all[location] = {};
-  all[location][mode] = { stockCounts: stockCounts || {}, savedAt, generatedBy };
+  // Si el conteo anterior se guardó el mismo día (ej. se mandó el Excel de una
+  // categoría que faltaba, como PACKAGING), se suman en vez de pisarse.
+  const prev = all[location][mode];
+  let merged = stockCounts || {};
+  if (prev && prev.savedAt && savedAt && Math.abs(new Date(savedAt) - new Date(prev.savedAt)) < 24 * 3600 * 1000) {
+    merged = Object.assign({}, prev.stockCounts, merged);
+  }
+  all[location][mode] = { stockCounts: merged, savedAt, generatedBy };
   localStorage.setItem(PREV_STOCK_KEY, JSON.stringify(all));
 }
 
