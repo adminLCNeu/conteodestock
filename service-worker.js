@@ -1,4 +1,4 @@
-const CACHE_NAME = 'inventario-cache-v62';
+const CACHE_NAME = 'inventario-cache-v63';
 const FILES_TO_CACHE = [
   './',
   './index.html',
