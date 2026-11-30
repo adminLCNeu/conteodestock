@@ -10,7 +10,7 @@
 // a simple vista, sin herramientas técnicas, si un celular ya actualizó o
 // sigue con una versión vieja en caché). Bumpear junto con CACHE_NAME en
 // service-worker.js cada vez que se sube un cambio.
-const APP_VERSION = 'v43';
+const APP_VERSION = 'v44';
 
 const STORAGE_KEY = 'inv_current_count';
 const HISTORY_KEY = 'inv_history';
@@ -338,6 +338,22 @@ function totalEnvioItems(envios) {
 }
 
 // Devuelve el detalle de vasquetas/kg manual activo (solo se usa para HELADO (KG))
+// Conteos en curso guardados con el modelo de "vaschetas pesadas" (v40-v43):
+// se suman al campo de kg sueltos para no perder nada.
+function migrateOldPesadas(st) {
+  const fix = (details) => Object.keys(details || {}).forEach(code => {
+    const d = details[code];
+    if (d && Array.isArray(d.pesadas)) {
+      const sum = d.pesadas.reduce((a, n) => a + (Number(n) > 0 ? Number(n) : 0), 0);
+      d.manualKg = Math.round(((d.manualKg || 0) + sum) * 1000) / 1000;
+      delete d.pesadas;
+    }
+  });
+  fix(st.heladoDetails && st.heladoDetails.stock);
+  fix(st.heladoDetails && st.heladoDetails.desperdicio);
+  Object.values(st.envios || {}).forEach(e => fix(e && e.heladoDetails));
+}
+
 function activeHeladoDetails() {
   if (state.stage === 'envio') return activeEnvio().heladoDetails;
   return state.heladoDetails[state.stage];
@@ -763,6 +779,7 @@ function renderLocation() {
       state.generalNote = current.generalNote || '';
       state.envios = current.envios || {};
       state.envioDest = current.envioDest || null;
+      migrateOldPesadas(state);
       state.envioGroup = 'terminados';
       state.undoStack = [];
       state._finalized = false;
@@ -963,46 +980,6 @@ function getFilteredProducts() {
   });
 }
 
-// Vaschetas pesadas una por una: siempre se muestra una casilla vacía al final,
-// así que cuando se carga una aparece la siguiente.
-// Conteos cargados con el formato viejo (cant. vasquetas x peso prom. + kg manual)
-// se convierten a vaschetas pesadas: una casilla por vasqueta, más una por los kg manuales.
-function migrateHeladoDetail(detail) {
-  if (!detail) return detail;
-  const vasq = Math.round(Number(detail.vasquetas) || 0);
-  const peso = Number(detail.pesoProm) || 0;
-  const manual = Number(detail.manualKg) || 0;
-  if (vasq > 0 || manual > 0) {
-    const list = heladoPesadasList(detail);
-    if (vasq > 0 && peso > 0) for (let i = 0; i < vasq; i++) list.push(peso);
-    if (manual > 0) list.push(manual);
-    detail.pesadas = list;
-    detail.vasquetas = 0;
-    detail.manualKg = 0;
-  }
-  return detail;
-}
-
-function heladoPesadasList(detail) {
-  return ((detail && detail.pesadas) || []).filter(n => Number(n) > 0).map(Number);
-}
-
-function heladoTotalKg(detail) {
-  const sum = heladoPesadasList(detail).reduce((s, n) => s + n, 0);
-  return Math.round(sum * 1000) / 1000;
-}
-
-function heladoPesadasInnerHtml(code, detail) {
-  const list = heladoPesadasList(detail);
-  const sum = list.reduce((s, n) => s + n, 0);
-  const inputs = list.concat(['']).map((v, i) =>
-    `<input type="text" inputmode="decimal" class="helado-input pesada-input${v !== '' && v > HELADO_PESADA_MAX_KG ? ' pesada-high' : ''}" data-vpes="${code}" data-vi="${i}" value="${v === '' ? '' : formatQty(v)}" placeholder="${i + 1}ª" enterkeyhint="next">`
-  ).join('');
-  return `
-    <span class="helado-label">Vaschetas pesadas (kg)${list.length ? ` · ${list.length} vaschetas` : ''}</span>
-    <div class="pesadas-grid">${inputs}</div>`;
-}
-
 function buildProductListHtml(filtered) {
   const counts = activeCounts();
   const isWaste = state.stage === 'desperdicio';
@@ -1041,7 +1018,15 @@ function buildProductListHtml(filtered) {
       const rowStyle = `style="--cat-color:${categoryColor(p.category)}"`;
 
       if (isHelado) {
-        const detail = migrateHeladoDetail(activeHeladoDetails()[p.code]) || { pesadas: [] };
+        const detail = activeHeladoDetails()[p.code] || { vasquetas: 0, pesoProm: 0, manualKg: 0 };
+        // En Madrid/Málaga el peso prom. viene fijo desde products.js (avgWeight)
+        // y no se puede tocar. Excepción: si ese producto todavía no tiene
+        // avgWeight cargado, se deja editable para no trabar el conteo.
+        const bloqueaPeso = pesoHeladoBloqueado(state.location) && (p.avgWeight !== null && p.avgWeight !== undefined);
+        const pesoProm = bloqueaPeso ? Number(p.avgWeight) : (detail.pesoProm || 0);
+        const subtotal = (detail.vasquetas || 0) * pesoProm;
+        const sinPesoAvisoHtml = (pesoHeladoBloqueado(state.location) && !bloqueaPeso)
+          ? `<span class="helado-warn">⚠ Sin peso cargado, ingresalo a mano</span>` : '';
         listHtml += `
           <div class="product-row ${qty > 0 ? 'counted' : ''} ${highQtyClass(p.code, qty)}" data-row="${p.code}" ${rowStyle}>
             <div class="product-info">
@@ -1051,7 +1036,20 @@ function buildProductListHtml(filtered) {
             </div>
           </div>
           <div class="helado-controls" data-helado-wrap="${p.code}">
-            <div class="helado-pesadas" data-pesadas-wrap="${p.code}">${heladoPesadasInnerHtml(p.code, detail)}</div>
+            <div class="helado-field">
+              <span class="helado-label">Cant. vasquetas</span>
+              <input type="text" inputmode="numeric" class="helado-input" data-vasq="${p.code}" value="${detail.vasquetas || ''}" placeholder="0">
+            </div>
+            <div class="helado-field">
+              <span class="helado-label">Peso prom. (kg)</span>
+              <input type="text" inputmode="decimal" class="helado-input${bloqueaPeso ? ' helado-input-locked' : ''}" data-pesoprom="${p.code}" value="${pesoProm ? formatQty(pesoProm) : ''}" placeholder="Ej: 3,4" ${bloqueaPeso ? 'readonly title="Peso precargado para Madrid/Málaga/Valencia, no editable"' : ''}>
+              ${sinPesoAvisoHtml}
+            </div>
+            <div class="helado-eq">= ${formatQty(subtotal)} kg</div>
+            <div class="helado-field">
+              <span class="helado-label">Kg manual</span>
+              <input type="text" inputmode="decimal" class="helado-input" data-manualkg="${p.code}" value="${detail.manualKg ? formatQty(detail.manualKg) : ''}" placeholder="0">
+            </div>
             <div class="helado-total">Total: <b data-total-label="${p.code}">${formatQty(qty)} kg</b></div>
           </div>`;
         return;
@@ -1298,8 +1296,6 @@ function attachCountRowHandlers() {
     input.onchange = (e) => updateHeladoRow(input.getAttribute('data-pesoprom'), 'pesoProm', e.target.value, e.target);
     input.onfocus = (e) => e.target.select();
   });
-  bindPesadaInputs(document);
-
   document.querySelectorAll('[data-manualkg]').forEach(input => {
     input.onchange = (e) => updateHeladoRow(input.getAttribute('data-manualkg'), 'manualKg', e.target.value, e.target);
     input.onfocus = (e) => e.target.select();
@@ -1340,14 +1336,15 @@ function qtyLimitFor(code) {
   const lim = cat || unit || QTY_LIMITS.default;
   return lim[kind];
 }
-// Helado: la pesada más alta de las vaschetas cargadas para ese sabor.
-function heladoMaxPesada(code) {
-  const detail = migrateHeladoDetail(activeHeladoDetails()[code]);
-  return detail ? Math.max(0, ...heladoPesadasList(detail)) : 0;
+// Helado: se marca si una vaschetta pesa demasiado o hay una cantidad absurda de vaschetas.
+function heladoAlto(code) {
+  const d = activeHeladoDetails()[code];
+  if (!d) return false;
+  return Number(d.pesoProm) > HELADO_PESADA_MAX_KG || Number(d.vasquetas) > HELADO_VASQUETAS_MAX;
 }
 function isHighQty(code, qty) {
   const p = getBaseProduct(code);
-  if (p && p.category === 'HELADO (KG)') return heladoMaxPesada(code) > HELADO_PESADA_MAX_KG;
+  if (p && p.category === 'HELADO (KG)') return heladoAlto(code);
   return Number(qty) > qtyLimitFor(code);
 }
 function highQtyClass(code, qty) {
@@ -1368,7 +1365,7 @@ function highQtyItems() {
       const isHelado = p && p.category === 'HELADO (KG)';
       items.push({
         code, qty, name: p ? p.name : code, unit: p ? p.unit : '',
-        detail: isHelado ? `Una vaschetta pesa ${formatQty(heladoMaxPesada(code))} kg (total del sabor: ${formatQty(qty)} kg)` : '',
+        detail: isHelado ? (() => { const d = activeHeladoDetails()[code] || {}; return `${d.vasquetas || 0} vaschetas × ${formatQty(d.pesoProm || 0)} kg (total del sabor: ${formatQty(qty)} kg)`; })() : '',
       });
     }
   });
@@ -1485,7 +1482,7 @@ function updateHeladoRow(code, field, rawValue, inputEl) {
   if (bloqueaPeso) current.pesoProm = Number(product.avgWeight);
   details[code] = current;
 
-  const total = heladoTotalKg(current);
+  const total = (current.vasquetas || 0) * (current.pesoProm || 0) + (current.manualKg || 0);
   activeCounts()[code] = total;
   saveCurrent();
 
@@ -1499,57 +1496,6 @@ function updateHeladoRow(code, field, rawValue, inputEl) {
     const totalLabel = wrap.querySelector(`[data-total-label="${code}"]`);
     if (totalLabel) totalLabel.textContent = `${formatQty(total)} kg`;
   }
-  updateProgressUI();
-}
-
-function bindPesadaInputs(root) {
-  root.querySelectorAll('[data-vpes]').forEach(input => {
-    input.onfocus = (e) => e.target.select();
-    input.onchange = (e) => updatePesada(input.getAttribute('data-vpes'), Number(input.getAttribute('data-vi')), e.target.value, false);
-    input.onkeydown = (e) => {
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      input.onchange = null; // evita doble disparo al perder el foco
-      updatePesada(input.getAttribute('data-vpes'), Number(input.getAttribute('data-vi')), input.value, true);
-    };
-  });
-}
-
-function updatePesada(code, idx, rawValue, focusNext) {
-  const details = activeHeladoDetails();
-  const current = migrateHeladoDetail(details[code]) || { pesadas: [] };
-  const list = heladoPesadasList(current);
-  let value = Math.max(0, parseQtyInput(rawValue));
-  if (value > PESO_PROM_MAX_KG) value = confirmGramsToKg(value, 'el peso de la vaschetta');
-
-  if (value > 0) {
-    if (idx < list.length) list[idx] = value; else list.push(value);
-  } else if (idx < list.length) {
-    list.splice(idx, 1);
-  }
-  current.pesadas = list;
-
-  details[code] = current;
-
-  const total = heladoTotalKg(current);
-  activeCounts()[code] = total;
-  saveCurrent();
-
-  const wrap = document.querySelector(`[data-pesadas-wrap="${code}"]`);
-  if (wrap) {
-    wrap.innerHTML = heladoPesadasInnerHtml(code, current);
-    bindPesadaInputs(wrap);
-    if (focusNext) {
-      const inputs = wrap.querySelectorAll('[data-vpes]');
-      const target = value > 0 ? inputs[inputs.length - 1] : inputs[Math.min(idx, inputs.length - 1)];
-      if (target) target.focus();
-    }
-  }
-  const row = document.querySelector(`[data-row="${code}"]`);
-  if (row) row.classList.toggle('counted', total > 0);
-  setHighQtyClass(code, total);
-  const totalLabel = document.querySelector(`[data-total-label="${code}"]`);
-  if (totalLabel) totalLabel.textContent = `${formatQty(total)} kg`;
   updateProgressUI();
 }
 

@@ -111,6 +111,7 @@ const QTY_LIMITS = {
 // Helado: el límite es por cada vaschetta pesada (no por el total del sabor).
 // Una vaschetta que pese más de esto se marca en naranja.
 const HELADO_PESADA_MAX_KG = 10;
+const HELADO_VASQUETAS_MAX = 100;
 const FABRICA_NAME = 'Fabrica BCN';
 
-if (typeof module !== 'undefined') { module.exports = { LOCATIONS, USERS, QTY_LIMITS, FABRICA_NAME, HELADO_PESADA_MAX_KG }; }
+if (typeof module !== 'undefined') { module.exports = { LOCATIONS, USERS, QTY_LIMITS, FABRICA_NAME, HELADO_PESADA_MAX_KG, HELADO_VASQUETAS_MAX }; }
