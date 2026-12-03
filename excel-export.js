@@ -156,8 +156,11 @@ function buildStockWorkbook(data, stockItems, wasteItems, envioItems, deps) {
       { h: 'Subtotal (€)', w: 15, al: 'right', fmt: EUR, bold: true },
       { h: 'Sucursal', w: 17, al: 'left', muted: true },
     ];
+    cols.push({ h: 'Vaschettas contadas', w: 13, al: 'center' });
     if (isWaste) cols.push({ h: 'Motivo', w: 30, al: 'left', wrap: true });
     const n = cols.length;
+    // Helado: cantidad de vaschettas cargada por sabor (solo aplica a HELADO (KG)).
+    const heladoDet = (data.heladoDetails && data.heladoDetails[isWaste ? 'desperdicio' : 'stock']) || {};
 
     const ws = setupSheet(name, color, n, label, cols.map(c => c.w));
     let row = 4;
@@ -185,6 +188,8 @@ function buildStockWorkbook(data, stockItems, wasteItems, envioItems, deps) {
         price === null ? null : round2(qty * price),
         data.location,
       ];
+      const vd = p.category === 'HELADO (KG)' ? heladoDet[p.code] : null;
+      values.push(vd && Number(vd.vasquetas) > 0 ? Number(vd.vasquetas) : null);
       if (isWaste) values.push(p.note || '');
 
       const r = ws.getRow(row);

@@ -10,7 +10,7 @@
 // a simple vista, sin herramientas técnicas, si un celular ya actualizó o
 // sigue con una versión vieja en caché). Bumpear junto con CACHE_NAME en
 // service-worker.js cada vez que se sube un cambio.
-const APP_VERSION = 'v52';
+const APP_VERSION = 'v53';
 
 const STORAGE_KEY = 'inv_current_count';
 const HISTORY_KEY = 'inv_history';
@@ -1310,6 +1310,7 @@ function renderCount() {
     const data = {
       location: state.location, mode: state.mode, draft: true,
       stockCounts: state.stockCounts, wasteCounts: state.wasteCounts, wasteNotes: state.wasteNotes,
+      heladoDetails: state.heladoDetails,
       envios: state.envios, generalNote: state.generalNote,
       finishedAt: new Date().toISOString(), generatedBy: state.currentUser,
       backup: {
@@ -1943,6 +1944,7 @@ function renderSummary() {
         stockCounts: state.stockCounts,
         wasteCounts: state.wasteCounts,
         wasteNotes: state.wasteNotes,
+        heladoDetails: state.heladoDetails,
         envios: state.envios,
         generalNote: state.generalNote,
         finishedAt: new Date().toISOString(),
